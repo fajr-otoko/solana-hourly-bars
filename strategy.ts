@@ -79,6 +79,30 @@ export function topMomentum(
   return scored.slice(0, n).map((s) => s.symbol);
 }
 
+/**
+ * Breadth of the recent move: fraction of symbols whose own return over
+ * `lookback` bars is positive. A mean can be dragged up by one memecoin
+ * spiking while the rest of the universe still falls; re-entering on that
+ * single-name spike pays the round trip for a rally that is not broad.
+ * Returns null until at least one symbol has enough history.
+ */
+export function positiveBreadth(
+  closes: Map<string, number[]>,
+  lookback: number,
+): number | null {
+  let positive = 0;
+  let counted = 0;
+  for (const history of closes.values()) {
+    if (history.length > lookback) {
+      counted += 1;
+      if (history[history.length - 1] > history[history.length - 1 - lookback]) {
+        positive += 1;
+      }
+    }
+  }
+  return counted === 0 ? null : positive / counted;
+}
+
 /** True when equity has fallen more than TRAIL_BPS below its peak. */
 export function trailTriggered(equity: bigint, peak: bigint): boolean {
   return peak > 0n && equity * 10_000n < peak * BigInt(10_000 - TRAIL_BPS);
@@ -126,7 +150,11 @@ export class HourlyBarsBot {
 
     if (this.inCash) {
       const momentum = this.bar >= REENTER_LOOKBACK ? meanReturn(this.closes, REENTER_LOOKBACK) : null;
-      if (momentum !== null && momentum > REENTER_MOMENTUM) {
+      const breadth =
+        this.bar >= REENTER_LOOKBACK ? positiveBreadth(this.closes, REENTER_LOOKBACK) : null;
+      // Require a broad move, not one spiking symbol: at least half the
+      // universe must be up over the same lookback before buying back in.
+      if (momentum !== null && momentum > REENTER_MOMENTUM && breadth !== null && breadth >= 0.5) {
         this.inCash = false;
         this.peak = equity;
         const lookback = Math.min(REGIME_LOOKBACK, this.bar);
